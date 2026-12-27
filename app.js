@@ -129,7 +129,7 @@ function collectionStart(){
  else switchPage('pool')
 }
 function studyList(){
- const words=study.term.trim().split(/\s+/).filter(Boolean).map(fold)
+ const words=study.term.trim().replace(/§\s+/g,'§').split(/\s+/).filter(Boolean).map(fold)
  return shelves[study.id].filter(q=>(!study.book||q.volumeTitle===study.book)&&
   (!study.chapter||q.chapterName===study.chapter)&&
   (!study.topic||q.topic===study.topic||q.tags.includes(study.topic))&&
@@ -164,7 +164,7 @@ function studyFilters(){
  $('#studyBar').innerHTML=select('sbook',[['',active],...booksHere],study.book,'书名与分册')+
    select('schapter',[['','全部章节'],...chapters],study.chapter,'习题章节')+
    select('stopic',[['','全部知识点'],...topics],study.topic,'习题知识点')+
-   '<label class="search">'+I('Search',17)+'<input type="search" id="squery" aria-label="在习题集中搜索" placeholder="关键词、章节或题号" value="'+H(study.term)+'"></label>'
+   '<label class="search">'+I('Search',17)+'<input type="search" id="squery" aria-label="在习题集中搜索" placeholder="题号、§ 节号或关键词" value="'+H(study.term)+'"></label>'
  studyRows()
 }
 function studyView(){
