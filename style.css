@@ -180,7 +180,7 @@ dialog.preview{width:min(978px,97vw);height:95dvh;max-height:95dvh}.preview .mbo
 @media print{body:not(:has(#paper .paperframe))>#base{display:block!important}body:not(:has(#paper .paperframe)) #side,body:not(:has(#paper .paperframe)) #pool .hero,body:not(:has(#paper .paperframe)) #toolbar,body:not(:has(#paper .paperframe)) #pager,body:not(:has(#paper .paperframe)) .bottom,body:not(:has(#paper .paperframe)) .mark{display:none!important}.card{break-inside:avoid}}
 
 
-/* 依照教材章节组织的自编练习 */
+/* 公开题库与个人习题集分开浏览 */
 .studyhead{padding-bottom:7px}.studyhint{font-size:.9rem;color:var(--sub);line-height:1.7}
 .shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:23px 0 26px}
 .sbook{--ac:#0c6556;--light:#eff9f5;position:relative;border:1px solid var(--line);gap:18px;text-align:left;padding:18px 8px 18px 21px;background:white;border-radius:13px;justify-content:flex-start}
@@ -215,3 +215,47 @@ box-shadow:0 2px 0 -1px #faf6ec,0 3px 0 -1px var(--ac),0 5px 8px #15363125;posit
 }
 @media(max-width:365px){nav button{font-size:.85rem}.sbook small{font-size:.68rem}}
 @media print{.studyhead,.studyhint,.sbar,.sline,.shelf,#studyNext,.sdesc a{display:none!important}}
+
+/* 书架 */
+.readTabs{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.readTabs button{min-height:34px;padding:7px 13px;border-radius:8px;font-size:.9rem;background:white;border:1px solid var(--line)}
+.readTabs button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+.readTabs button small{margin-left:7px;font-size:.82rem}
+.readTabs button:hover{border-color:var(--green)}
+.readTabs .textBtn{margin-left:auto;border:0;background:transparent}
+.sbook{min-width:0;white-space:normal}
+.sbook .scover{flex:none}
+.sbook small{line-height:1.45}
+.sbar{grid-template-columns:minmax(0,1.3fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1.3fr)}
+.sbar .search,.sbar .sel,.sbar select,.sbar input,#studyGrid,#studyGrid .card{min-width:0}
+.sbar select{text-overflow:ellipsis}
+#studyGrid .orig,#studyGrid .src{overflow-wrap:anywhere}
+.sline{min-height:32px}
+.sline>div{display:flex;gap:12px}
+.studyEmpty{background:#fff;border:1px dashed #b5d7cb;border-radius:12px;margin:15px 0 24px;padding:20px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.studyEmpty strong{font-size:1rem;font-weight:600}
+.studyEmpty p,.shelp{margin-top:5px;color:var(--sub);font-size:.87rem;line-height:1.65}
+.studyEmpty button{white-space:nowrap}
+.studyPublic h2{font-size:1.1rem;margin-bottom:12px}
+.studyPublic .booklist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line)}
+.studyPublic .booklist button{padding-inline:14px;font-size:.87rem}
+.studyPublic .booklist button:nth-child(odd){border-right:1px solid var(--line)}
+@media(max-width:1050px){
+ .sbar{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sbar .search{grid-column:auto}
+ .studyPublic .booklist{grid-template-columns:1fr}
+ .studyPublic .booklist button:nth-child(odd){border-right:0}
+}
+@media(max-width:600px){
+ .sbar{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
+ .sbar .sel:first-child,.sbar .search{grid-column:1/-1}
+ .sbar .sel select{font-size:.87rem}
+ .studyEmpty{padding:16px}
+ .sline{gap:8px}
+ .sline .textBtn{font-size:.8rem}
+ .readTabs button{font-size:.82rem;padding-inline:9px}
+ .readTabs .textBtn{margin-left:0}
+}
+@media print{.readTabs,.studyPublic,.studyEmpty,.shelp{display:none!important}}
+
+.sdesc{margin-top:20px}.sdesc h2{margin-left:0}.shelf{margin-bottom:15px}

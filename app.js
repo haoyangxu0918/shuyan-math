@@ -52,6 +52,18 @@ async function openDB(){
 }
 function kv(key,val){return new Promise((rs,rj)=>{let tx=db.transaction('kv',val===undefined?'readonly':'readwrite'),os=tx.objectStore('kv'),r=val===undefined?os.get(key):os.put(val,key);tx.oncomplete=()=>rs(r.result);tx.onabort=()=>rj(tx.error)})}
 let state={layout:{},cart:[],fav:[],sheets:[],title:'数学专业考研专题讲义',subtitle:'',space:'0'},extra=[],dbWarn=false
+// 旧备份可能引用已撤下的题号。保留对应记录，不让失效项阻断其余讲义。
+const retired=id=>typeof id==='string'&&/^practice-[PXF]\d{2}$/.test(id)
+function separateRetired(v){
+ let total=0
+ for(const list of ['cart','fav']){
+  const old=v[list].filter(retired)
+  if(!old.length)continue
+  v.archivedIds={...v.archivedIds,[list]:old}
+  v[list]=v[list].filter(id=>!retired(id));total+=old.length
+ }
+ return total
+}
 function save(){try{localStorage.setItem(DB,JSON.stringify(state))}catch{say('当前浏览器无法保存，请及时备份。')}}
 let page='pool',mode='',openGroups=new Set(['数学分析']),bank=[],byId=new Map(),schools=[],books=[],pos=1,matches=[],F=defaults(),sort='',chosen=[],editSheet='',extrasOnly=false
 function defaults(){return {sub:'',topic:'',kind:'',school:'',book:'',year:'',type:'',check:'',keyword:''}}
@@ -74,6 +86,7 @@ function initialize(){
  books=unique(bank.map(q=>q.book).filter(Boolean)).sort((a,b)=>a.localeCompare(b,'zh'))
  for(let y of bank.map(q=>q.year))if(y&&!years.includes(y))years.push(y)
  years.sort((a,b)=>b-a)
+ indexShelves()
 }
 function header(){
  $('#bar').innerHTML=`<div class="brand">${B('sidebar',I('Menu',22),'icon mobile','','学科目录')}<button class="logo" data-a="home"><img src="brand.svg" alt="">数研题库</button></div>
@@ -95,59 +108,97 @@ function sidebar(){
  <div class="sideend">${B('imported',I('FolderOpen')+'我的导入<small>'+extra.length+'</small>',extrasOnly&&page==='pool'?'active':'')}${B('backup',I('DatabaseBackup')+'备份与恢复')}</div>`
 }
 
-const catalogs=window.PRACTICE||{}
-const study={id:'pei',chapter:'',tier:'',term:'',limit:10}
-const sectionOf=q=>q.ref.match(/^§(\d+\.\d+)/)?.[1]||''
+const shelf=window.BOOKSHELF,catalogs=shelf.authors,sectionOf=shelf.section
+const study={id:'public',book:'',chapter:'',topic:'',term:'',limit:10}
+const shelves={public:[],pei:[],xie:[],fan:[],blank:[]}
+function indexShelves(){
+ for(const k of Object.keys(shelves))shelves[k]=[]
+ for(const raw of [...window.BANK,...extra]){
+  const q=byId.get(raw.id),k=shelf.classify(q)
+  if(!k)continue
+  const loc=shelf.locate(q)
+  shelves[k].push({...q,volumeTitle:loc.book,chapterName:loc.chapter})
+ }
+}
+function studyReset(key=study.id,book=''){
+ Object.assign(study,{id:key,book,chapter:'',topic:'',term:'',limit:10})
+}
 function collectionStart(){
- const m=location.hash.match(/^#practice(?:\/(pei|xie|fan))?$/)
- if(m&&catalogs[m[1]||'pei']){study.id=m[1]||'pei';study.chapter=study.tier=study.term='';study.limit=10;switchPage('practice')}
+ const m=location.hash.match(/^#practice(?:\/(pei|xie|fan|blank|public))?$/)
+ if(m){studyReset(m[1]||'public');switchPage('practice')}
  else switchPage('pool')
 }
 function studyList(){
- const part=bank.filter(q=>q.series===study.id)
  const words=study.term.trim().split(/\s+/).filter(Boolean).map(fold)
- return part.filter(q=>(!study.chapter||q.chapter===Number(study.chapter))&&(!study.tier||study.tier===q.tier)&&words.every(w=>q.idx.includes(w)))
+ return shelves[study.id].filter(q=>(!study.book||q.volumeTitle===study.book)&&
+  (!study.chapter||q.chapterName===study.chapter)&&
+  (!study.topic||q.topic===study.topic||q.tags.includes(study.topic))&&
+  words.every(w=>shelf.matches(q,w)))
 }
 function studyRows(){
- const rows=studyList(),onpage=rows.slice(0,study.limit)
- const available=rows.filter(q=>!state.cart.includes(q.id))
- $('#studyCount').textContent=rows.length+' 题'
- $('#studyGrid').innerHTML=onpage.length?onpage.map(card).join(''):blank('此条件下暂无练习','清除筛选','studyClear')
- $('#studyBatch').innerHTML=rows.length>0&&rows.length<=12&&available.length?B('studyAll',I('Plus',16)+'选入剩余 '+available.length+' 题','textBtn'):B('studyClear','重置筛选','textBtn')
+ if(!$('#studyGrid'))return
+ const rows=studyList(),onpage=rows.slice(0,study.limit),cart=new Set(state.cart)
+ const available=rows.filter(q=>!cart.has(q.id))
+ $('#studyCount').textContent=fmt(rows.length)+' 题'
+ $('#studyGrid').innerHTML=onpage.length?onpage.map(card).join(''):blank('没有匹配的习题','清除筛选','studyClear')
+ $('#studyBatch').innerHTML=(rows.length>0&&rows.length<=12&&available.length?B('studyAll',I('Plus',16)+'选入剩余 '+available.length+' 题','textBtn'):'')+B('studyClear','重置筛选','textBtn')
  $('#studyNext').innerHTML=rows.length>onpage.length?B('studyNext','再看 '+Math.min(10,rows.length-onpage.length)+' 题 '+I('ChevronDown',16),'secondary'):''
 }
-function studyView(){
- const s=catalogs[study.id],sets=Object.entries(catalogs)
- if(!s){$('#page').innerHTML=blank('习题集未载入，请刷新后重试','回到题库','home');return}
- const count=bank.filter(q=>q.series).length
- const links=s.links.map((id,i)=>'<a target="_blank" rel="noopener noreferrer" href="https://xuanshu.hep.com.cn/front/h5Mobile/bookDetails?bookId='+id+'">'+(s.links.length===1?'出版社书目':i?'下册书目':'上册书目')+' ↗</a>').join(' ')
- const pool=bank.filter(q=>q.series===study.id)
- const byChap=s.chapters.map((ch,i)=>[i+1,'第 '+(i+1)+' 章 · '+ch+'（'+pool.filter(q=>q.chapter===i+1).length+'）'])
- const cards=sets.map(([key,b],i)=>{
-  let n=bank.filter(q=>q.series===key).length
-  return '<button data-a="studyPick" data-v="'+key+'" aria-pressed="'+(key===study.id)+'" class="sbook '+key+'"><span aria-hidden="true" class="scover"><i>'+['∫','∑','λ'][i]+'</i></span><span><strong>'+H(b.author)+'</strong><small>'+b.chapters.length+' 章 · '+n+' 题</small></span></button>'
- }).join('')
- $('#page').innerHTML=`<div class="pagehead studyhead"><h1>习题集</h1>${extra.length?B('imported',I('FolderOpen',16)+'我的导入 · '+fmt(extra.length),'secondary'):B('import',I('Upload',16)+'导入习题','secondary')}</div>
- <p class="studyhint">共 ${count} 道数研自编题。章节对照下列书目，编号为站内编号，讲义会注明自编来源。</p>
- <div class="shelf">${cards}</div>
- <div class="sdesc"><h2>《${H(s.title)}》<span>${H(s.edition)}</span></h2><div>${links}</div></div>
- <div class="sbar">${select('schapter',[['','全部章节'],...byChap],study.chapter,'习题章节')}${select('stier',[['','全部难度'],'基础','进阶','挑战'],study.tier,'习题难度')}<label class="search">${I('Search',17)}<input type="search" id="squery" aria-label="在这本习题集中搜索" placeholder="搜考点、题干或题号" value="${H(study.term)}"></label></div>
- <div class="sline"><span id="studyCount"></span><div id="studyBatch"></div></div><div id="studyGrid"></div><div id="studyNext"></div>`
+function byFrequency(qs,fn){
+ const m=new Map()
+ for(const q of qs)for(const key of new Set(fn(q).filter(Boolean)))m.set(key,(m.get(key)||0)+1)
+ return Array.from(m,([k,n])=>[k,k+'（'+fmt(n)+'）']).sort((a,b)=>shelf.compare(a[0],b[0]))
+}
+function publicBooks(){
+ const counts=new Map()
+ for(const q of shelves.public)counts.set(q.book,(counts.get(q.book)||0)+1)
+ return '<div class="studyPublic"><h2>公开习题集 · '+counts.size+' 种</h2><div class="booklist">'+Array.from(counts,([name,count])=>B('book',I('BookOpen',16)+H(name)+'<span>'+fmt(count)+' 题</span>'+I('ChevronRight',16),'',name)).join('')+'</div></div>'
+}
+function studyFilters(){
+ const pool=shelves[study.id],booksHere=byFrequency(pool,q=>[q.volumeTitle])
+ const byBook=pool.filter(q=>!study.book||study.book===q.volumeTitle)
+ const chapters=byFrequency(byBook,q=>[q.chapterName])
+ const byChap=byBook.filter(q=>!study.chapter||study.chapter===q.chapterName)
+ const topics=byFrequency(byChap,q=>[q.topic,...q.tags])
+ const active=study.id==='public'?'全部教材与分册':'全部版本与分册'
+ $('#studyBar').innerHTML=select('sbook',[['',active],...booksHere],study.book,'书名与分册')+
+   select('schapter',[['','全部章节'],...chapters],study.chapter,'习题章节')+
+   select('stopic',[['','全部知识点'],...topics],study.topic,'习题知识点')+
+   '<label class="search">'+I('Search',17)+'<input type="search" id="squery" aria-label="在习题集中搜索" placeholder="关键词、章节或题号" value="'+H(study.term)+'"></label>'
  studyRows()
 }
+function studyView(){
+ const key=study.id,s=catalogs[key],pool=shelves[key],pub=key==='public',blankBook=key==='blank'
+ const cards=Object.entries(catalogs).map(([k,b])=>{
+  const n=shelves[k].length
+  return '<button data-a="studyPick" data-v="'+k+'" aria-pressed="'+(k===key)+'" class="sbook '+k+'"><span aria-hidden="true" class="scover"><i>'+b.symbol+'</i></span><span><strong>'+H(b.author)+'</strong><small>'+(n?'本机 '+fmt(n)+' 题':'本机未导入')+'</small></span></button>'
+ }).join('')
+ const tab=(k,name)=>'<button data-a="studyPick" data-v="'+k+'" aria-pressed="'+(k===key)+'">'+name+'<small>'+fmt(shelves[k].length)+' 题</small></button>'
+ const heading=pub?'公开教材与辅导书':blankBook?'裴礼文习题留白本':'《'+s.title+'》'
+ const note=pub?'内置 '+unique(pool.map(q=>q.book)).length+' 种':blankBook?'仅本机 · 留白本':'仅本机 · '+s.author
+ const help=blankBook?'按留白本的页码和题号定位，与原书分开显示。':pub?'':'题目及出处来自本机导入文件。请按文件所标版本和核对状态使用。'
+ const empty='<section class="studyEmpty"><div><strong>当前浏览器还没有这本书的题目</strong><p>可导入带题干、题号和出处的 JSON、JSONL 或 CSV 文件。</p></div>'+B('import','导入习题文件','primary')+'</section>'+publicBooks()
+ $('#page').innerHTML=`<div class="pagehead studyhead"><h1>习题集</h1>${B('import',I('Upload',16)+'导入习题','secondary')}</div>
+ <p class="studyhint">公开教材可以直接选题。下方三位作者的习题仅显示你在当前浏览器导入的内容。</p>
+ <div class="shelf">${cards}</div>
+ <div class="readTabs">${tab('public','公开习题集')}${shelves.blank.length||blankBook?tab('blank','裴礼文留白本'):''}${extra.length?B('imported','我的导入 '+I('ChevronRight',15),'textBtn'):''}</div>
+ <div class="sdesc"><h2>${H(heading)} <span>${H(note)}</span></h2></div>
+ ${help?'<p class="shelp">'+help+'</p>':''}
+ ${!pool.length?empty:'<div id="studyBar" class="sbar"></div><div class="sline"><span id="studyCount" role="status"></span><div id="studyBatch"></div></div><div id="studyGrid"></div><div id="studyNext"></div>'}`
+ if(pool.length)studyFilters()
+}
 function chooseSeries(key){
- if(!catalogs[key])return
- study.id=key;study.tier=study.chapter=study.term='';study.limit=10
+ if(!Object.hasOwn(shelves,key))return
+ studyReset(key)
  switchPage('practice',false)
 }
 function practiceUrl(p){
- const h=p==='practice'?'#practice/'+study.id:''
+ const h=p==='practice'?'#practice'+(study.id==='public'?'':'/'+study.id):''
  if((h||location.hash.startsWith('#practice'))&&location.hash!==h){
   try{history.replaceState(null,'',location.pathname+location.search+h)}catch{}
  }
 }
 window.addEventListener('hashchange',collectionStart)
-
 function switchPage(p,scroll=true){
  practiceUrl(p)
  page=p;document.body.classList.remove('sideopen')
@@ -186,7 +237,7 @@ function addButton(q){let added=state.cart.includes(q.id);return B('add',I(added
 function favButton(q){let favored=state.fav.includes(q.id);return B('mark',I('Bookmark',20),'icon mark'+(favored?' marked':''),q.id,favored?'取消收藏':'收藏试题')}
 function card(q){
  const exam=q.kind==='exam',name=exam?q.school:q.book
- const label=[exam?q.year+' 年':'',q.subject,q.section,CORE.number(q)].filter(Boolean).map(H).join('<i></i>')
+ const label=[exam?q.year+' 年':'',q.subject,q.section,CORE.number(q),page==='practice'?q.ref:''].filter(Boolean).map(H).join('<i></i>')
  let t=q.tags.filter(s=>s.length<=12&&s!==q.topic&&s!=='回忆版'&&s!==q.subject&&!/综合题|原文/.test(s))
  const tags=unique([q.topic,...t]).slice(0,3)
  const note=q.status==='个人选题'?'仅本机':q.ref.includes('回忆')?'回忆版':q.status==='待核对'?'待核对':''
@@ -202,7 +253,7 @@ function refreshSelections(){header();sidebar();if(page==='practice')studyRows()
 function selection(id){let i=state.cart.indexOf(id);if(i>=0){state.cart.splice(i,1);delete state.layout[id]}else state.cart.push(id);save();refreshSelections()}
 function details(id){
  const q=byId.get(id);dlg('试题详情',`<h3 class="sourceFull">${H(CORE.source(q,false))}</h3><div class="problem">${math(q.text)}</div>
- <div class="reference"><p><b>${q.series?'对应章节':'原始出处'}</b>${H(q.ref)}</p><p><b>整理状态</b>${H(q.status)}${q.status==='已核对'?'（与题库来源核对）':''}</p>
+ <div class="reference"><p><b>原始出处</b>${H(q.ref)}</p><p><b>整理状态</b>${H(q.status)}${q.status==='已核对'?'（与题库来源核对）':''}</p>
  <p><b>知识点</b>${unique([q.topic,...q.tags]).map(H).join('、')}</p></div>
  <details><summary>题干 LaTeX 源码</summary><pre>${H(q.text)}</pre></details>`,
  B('edit',I('PencilLine',16)+'编辑副本','textBtn',id)+B('copyQ',I('Copy',16)+'复制题干','secondary',id)+addButton(q),'detail')
@@ -235,14 +286,14 @@ function sheets(){
  $('#page').innerHTML=`<div class="pagehead"><h1>我的讲义</h1>${B('cart',I('Layers')+'当前讲义篮 · '+state.cart.length,'secondary')}</div>
  <p class="subtext">保存在当前浏览器，可用「备份与恢复」迁移到其他设备。</p>`+
  (state.sheets.length?state.sheets.map(r=>`<article class="card sheetItem"><div class="rowlabel">${I('NotebookText',21)}<h3>${H(r.title)}</h3>${B('delSheet',I('Trash2',18),'icon',r.id,'删除讲义')}</div>
- <p>${new Date(r.created).toLocaleDateString('zh-CN')} · ${r.ids.length} 道题 · ${r.space==='page'?'一题一页':'A4'} ${H(r.subtitle)}</p>
+ <p>${new Date(r.created).toLocaleDateString('zh-CN')} · ${r.ids.length} 道题${r.ids.some(retired)?'（含已下架题目）':''} · ${r.space==='page'?'一题一页':'A4'} ${H(r.subtitle)}</p>
  <div class="actrow">${B('editSheet',I('Pencil',16)+'载入编辑','secondary',r.id)}${B('tex',I('FileDown',16)+'下载 LaTeX','secondary',r.id)}${B('preview',I('Printer',17)+'预览与打印','primary',r.id)}</div></article>`).join(''):'<div class="emptyLine">在讲义篮中选择「保存讲义」，即可在这里继续编辑。</div>')+samples()
 }
 function confirmAction(title,info,act,back=null){
  dlg(title,`<div class="confirm">${H(info)}</div>`,B('close','取消','secondary')+B('yes','确定','primary'),'small',back);$('#modal [data-a="yes"]').onclick=()=>{close(true);act()}
 }
 function stats(){
- const references=books.filter(name=>bank.some(q=>q.book===name&&!q.series))
+ const references=unique(shelves.public.map(q=>q.book))
  const qs=bank.filter(q=>q.kind==='exam'),uni=schools.filter(s=>!s.includes('统考')),target=qs.filter(q=>q.level)
  const counts={};for(let q of qs){counts[q.school]??={};counts[q.school][q.year]=(counts[q.school][q.year]||0)+1}
  const list=schools.slice().sort((a,b)=>(Number(!!CORE.group(b))-Number(!!CORE.group(a)))||Object.keys(counts[b]).length-Object.keys(counts[a]).length||a.localeCompare(b,'zh'))
@@ -250,10 +301,10 @@ function stats(){
  <div class="summary">${[['考研真题',qs.length],['985 / 211 真题',target.length],['院校',uni.length],['教材及辅导书',references.length]].map(([n,v])=>`<div><span>${n}</span><strong>${fmt(v)}</strong></div>`).join('')}</div>
  <h2>院校与年份</h2><p class="subtext">数字为已收录题数，点击可查看。横线表示暂无题目。2017–2023 年为选录，2024–2026 年主要来自数分、高代真题汇编。各年均不保证整卷齐全。</p>
  <div class="tablewrap"><table><thead><tr><th>院校 / 联考</th>${years.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${list.map((s,i)=>`<tr><th>${B('school',H(s),'textBtn',s)} ${CORE.group(s)?`<small>${CORE.group(s)}</small>`:''}</th>${years.map(y=>`<td>${counts[s][y]?B('lookup',counts[s][y],'textBtn',y+'|'+s):'–'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
- <h2>习题集 · 数研自编</h2><p class="subtext">题目按下列书目的章节编写，题号仅用于站内定位。点击书名可按章、按难度选题。</p>
- <div class="booklist">${Object.entries(catalogs).map(([k,b])=>B('studyPick',I('BookOpenText')+H(b.author+'《'+b.title+'》')+'<span>'+bank.filter(q=>q.series===k).length+' 题</span>'+I('ChevronRight',16),'',k)).join('')}</div>
- <h2>教材与辅导书</h2><p class="subtext">仅收录有题号、出处及可编辑题干的选题。已核对指资料来源核对，回忆版与版本存疑项在题目出处标明。</p>
- <div class="booklist">${references.map(n=>B('book',I('BookOpen')+H(n)+'<span>'+fmt(bank.filter(q=>q.book===n).length)+' 题</span>'+I('ChevronRight',16),'',n)).join('')}</div>
+ <h2>本机习题集</h2><p class="subtext">以下书目只统计当前浏览器导入的题目。留白本单独统计。</p>
+ <div class="booklist">${[...Object.entries(catalogs).map(([k,b])=>[k,b.author+'《'+b.title+'》']),...(shelves.blank.length?[['blank','裴礼文习题留白本']]:[])].map(([k,name])=>B('studyPick',I('BookOpen')+H(name)+'<span>'+(shelves[k].length?fmt(shelves[k].length)+' 题':'未导入')+'</span>'+I('ChevronRight',16),'',k)).join('')}</div>
+ <h2>公开教材与辅导书</h2><p class="subtext">按书名查看题目与原始出处。</p>
+ <div class="booklist">${references.map(n=>B('book',I('BookOpen')+H(n)+'<span>'+fmt(shelves.public.filter(q=>q.book===n).length)+' 题</span>'+I('ChevronRight',16),'',n)).join('')}</div>
  <p class="subtext">院校标签按教育部公布的 <a href="https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html" target="_blank" rel="noopener noreferrer">985 工程</a> 和 <a href="https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html" target="_blank" rel="noopener noreferrer">211 工程</a> 名单划分，重合院校只显示 985。扩展题目按来源标签归类。</p>`
 }
 function download(name,txt,mime='text/plain'){
@@ -263,6 +314,7 @@ function sheetInfo(id){
  let s=id?[...PRESETS,...state.sheets].find(r=>r.id===id):{...settings(),ids:state.cart}
  if(!s||!s.ids.length)throw new Error('请先加入题目')
  let qs=s.ids.map(id=>byId.get(id))
+ if(s.ids.some(retired))throw new Error('讲义包含已下架的题目，请先载入编辑，保留可用题目后另存。')
  if(qs.some(q=>!q))throw new Error('讲义含本设备缺少的导入题，请先恢复备份。')
  return [s,qs]
 }
@@ -317,6 +369,7 @@ const fields=['kind','school','year','subject','num','book','ref','text','tags',
 function basic(q){return Object.fromEntries(fields.filter(k=>q[k]!=null).map(k=>[k,q[k]]))}
 function newRow(q){
  let r={};for(let k of fields)r[k]=String(q[k]??'').trim()
+ if(!r.kind&&r.book)r.kind='book'
  r.kind=({'真题':'exam','考研真题':'exam','教材':'book','教材习题':'book'})[r.kind]||r.kind
  if(!['exam','book'].includes(r.kind)||!groups.includes(r.subject)||!r.text||!r.num||!r.ref)throw Error('请填写学科、题号、出处和完整题干')
  if(r.kind==='book'){if(!r.book)throw Error('请填写书名和版本');delete r.school;delete r.year}
@@ -333,7 +386,7 @@ function importPane(){
  const example={kind:'exam',school:'示例大学',year:2026,subject:'数学分析',num:'1',ref:'原卷第 1 页',text:'求极限 $\\lim_{n\\to\\infty}1/n$。',tags:['数列极限']}
  dlg('导入试题',`<div class="filecard">${I('FileUp',32)}<h3>批量导入题目</h3><p>支持 JSON、JSONL、CSV 文件，可多选。按题干和出处去重，自动分配知识模块。</p><input id="files" type="file" multiple accept=".json,.jsonl,.csv" hidden><div class="actrow">${B('files','选择文件','primary')}${typeof window.showDirectoryPicker==='function'?B('sync',I('FolderOpen',17)+(syncFolder?'停止同步':'同步文件夹'),'secondary'):''}</div></div><p class="subtext">新增数据保存在当前浏览器。支持文件夹访问的浏览器可选择专用文件夹，页面打开期间每分钟检查一次新增或修改的题库文件。暂不识别扫描 PDF。</p>
  <div class="rowlabel">导入格式${B('template','下载示例 JSON','textBtn')}</div>
- <details><summary>字段说明与格式示例</summary><pre>${H(JSON.stringify(example,null,2))}</pre><p>教材题把 kind 改为 book，用 book 填写书名与版次，省略 school 和 year。text 为题干，行内公式用 $…$，独立公式用 \\[…\\]。JSON 文件为对象数组，反斜线写两次。CSV 第一行填写英文字段名。ref 为页码、章节等定位信息。</p></details>
+ <details><summary>字段说明与格式示例</summary><pre>${H(JSON.stringify(example,null,2))}</pre><p>教材题把 kind 改为 book，用 book 填写作者、书名与版次，省略 school 和 year。text 为题干，行内公式用 $…$，独立公式用 \\[…\\]。JSON 文件为对象数组，反斜线写两次。CSV 第一行填写英文字段名。ref 为页码、章节等定位信息。</p></details>
  <div id="importmsg" role="status"></div>`,B('manual',I('PencilLine',17)+'手动录入一道题','secondary')+B('close','完成','primary'))
 }
 function manual(q={}){
@@ -369,7 +422,11 @@ async function addRows(rows,quiet=false){
  if(!db)throw Error('浏览器存储不可用，请检查隐私模式')
  let added=[],keys=new Set(bank.map(keyFor)),bad=[],dups=0
  rows.forEach((r,i)=>{try{let q=newRow(r),k=keyFor(q);if(keys.has(k)){dups++;return}keys.add(k);added.push(q)}catch(e){bad.push('第 '+(i+1)+' 条 · '+e.message)}})
- if(added.length){let next=[...extra,...added];await kv('extra',next);extra=next;initialize();if(!quiet){reset();extrasOnly=true;switchPage('pool')}else switchPage(page,false)}
+ if(added.length){let next=[...extra,...added];await kv('extra',next);extra=next;initialize();if(!quiet){
+   const targets=unique(added.map(shelf.classify))
+   if(targets.length===1&&targets[0]){studyReset(targets[0]);switchPage('practice')}
+   else{reset();extrasOnly=true;switchPage('pool')}
+  }else switchPage(page,false)}
  let msg=`新增 ${added.length} 题，跳过重复 ${dups} 题，未导入 ${bad.length} 题。${bad.slice(0,4).join(' / ')}`
  if($('#importmsg')&&modal.open)$('#importmsg').textContent=msg;else if(!quiet||added.length||bad.length)say(msg)
  return added.length
@@ -400,11 +457,11 @@ async function restore(file){
  if(json.format!==DB||!Array.isArray(json.extra)||!Array.isArray(v?.sheets)||!Array.isArray(v?.cart)||!Array.isArray(v?.fav)||!v.layout)throw Error('请选择数研题库备份')
  let rows=json.extra.map(q=>{const r=newRow(q);if(!/^u-[\w-]+$/.test(q.id))throw Error('备份格式无效');return {...r,id:q.id}})
  const ids=new Set([...window.BANK,...rows].map(q=>q.id))
- if([v,...v.sheets].some(t=>typeof t.title!=='string'||!['0','30','60','100','page'].includes(String(t.space))||!(Array.isArray(t.ids||t.cart)&&(t.ids||t.cart).every(x=>ids.has(x)))))throw Error('备份不完整，未做更改')
- confirmAction('恢复备份','将替换当前浏览器的导入题、收藏及讲义。请先保存当前备份。',async()=>{await kv('extra',rows);extra=rows;state=v;save();initialize();reset();switchPage('pool');say('备份已恢复')})
+ if([v,...v.sheets].some(t=>typeof t.title!=='string'||!['0','30','60','100','page'].includes(String(t.space))||!(Array.isArray(t.ids||t.cart)&&(t.ids||t.cart).every(x=>ids.has(x)||retired(x)))))throw Error('备份不完整，未做更改')
+ confirmAction('恢复备份','将替换当前浏览器的导入题、收藏及讲义。请先保存当前备份。',async()=>{await kv('extra',rows);extra=rows;state=v;separateRetired(state);save();initialize();reset();switchPage('pool');say('备份已恢复')})
 }
 function more(){
- dlg('更多筛选',`<div class="grid2">${field('院校范围',select('mType',[['','全部院校'],'985 / 211','985',['211','211（不含 985）']],F.type,'院校范围'))}${field('整理状态',select('mCheck',[['','全部状态'],'已核对','已整理','待核对','自编配套','个人选题'],F.check,'整理状态'))}</div>
+ dlg('更多筛选',`<div class="grid2">${field('院校范围',select('mType',[['','全部院校'],'985 / 211','985',['211','211（不含 985）']],F.type,'院校范围'))}${field('整理状态',select('mCheck',[['','全部状态'],'已核对','已整理','待核对','个人选题'],F.check,'整理状态'))}</div>
  ${field('学科',select('mSub',[['','全部学科'],...groups],F.sub,'筛选学科'))}<p class="subtext">已核对表示题干与来源记录核对过。回忆版和存疑题请结合出处复核。</p>`,B('clear','重置筛选','textBtn')+B('apply','应用筛选','primary'),'small')
 }
 function updatePrefs(e){
@@ -431,7 +488,9 @@ document.addEventListener('input',e=>{if(e.target.id==='squery'){study.term=e.ta
 document.addEventListener('change',async e=>{
  const t=e.target,{id,value,files}=t
  try{
- if(id==='schapter'||id==='stier'){study[id==='schapter'?'chapter':'tier']=value;study.limit=10;studyRows()}
+ if(id==='sbook'){study.book=value;study.chapter=study.topic='';study.limit=10;studyFilters()}
+ else if(id==='schapter'){study.chapter=value;study.topic='';study.limit=10;studyFilters()}
+ else if(id==='stopic'){study.topic=value;study.limit=10;studyRows()}
  else if(id==='localSection'){F.unit=value;pos=1;list()}
  else if(id==='files'&&files.length){await filesIn(files);t.value=''}
  else if(id==='restoreFile'&&files.length)await restore(files[0])
@@ -444,7 +503,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('keydown',e=>{
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='p'&&modal.open&&modal.classList.contains('drawer')&&state.cart.length){e.preventDefault();preview('');return}
  if(e.key==='Escape')document.body.classList.remove('sideopen')
- if(e.key==='/'&&!modal.open&&!e.metaKey&&!e.ctrlKey&&e.target.tagName!=='INPUT'){e.preventDefault();if(page==='practice')$('#squery').focus();else{if(page!=='pool')switchPage('pool');$('#query').focus()}}
+ if(e.key==='/'&&!modal.open&&!e.metaKey&&!e.ctrlKey&&e.target.tagName!=='INPUT'){e.preventDefault();if(page==='practice')$('#squery')?.focus();else{if(page!=='pool')switchPage('pool');$('#query').focus()}}
 })
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-a]');if(!el||el.disabled)return
@@ -468,6 +527,7 @@ document.addEventListener('click',async e=>{
  case 'branch':openGroups.has(v)?openGroups.delete(v):openGroups.add(v);sidebar();break
  case 'sub':if(extrasOnly||page==='practice')reset();F.unit='';F.sub=v;F.topic='';openGroups.add(v);mode='';extrasOnly=false;pos=1;switchPage('pool');break
  case 'tag':case 'topic':{
+  if(page==='practice'&&a==='tag'){study.topic=v;study.limit=10;studyFilters();window.scrollTo(0,0);break}
   if(page==='practice'||(a==='topic'&&extrasOnly))reset();F.unit='';
   let sub=groups.find(s=>CORE.curriculum[s].some(([n])=>n===v))
   if(sub){F.sub=sub;F.topic=v;openGroups.add(sub);mode='';extrasOnly=false}
@@ -479,7 +539,7 @@ document.addEventListener('click',async e=>{
  case 'clear':close(true);F=defaults();$('#query').value='';sort='';pos=1;switchPage('pool');break
  case 'apply':F.unit='';F.check=$('#mCheck').value;F.type=$('#mType').value;if(F.type){F.kind='exam';F.book=''}if(F.sub!==$('#mSub').value){F.sub=$('#mSub').value;F.topic='';if(F.sub)openGroups.add(F.sub)}close();pos=1;switchPage('pool');break
  case 'p':pos=Number(v);list(false);window.scrollTo(0,0);break
- case 'mark':if(state.fav.includes(v))state.fav=state.fav.filter(x=>x!==v);else state.fav.push(v);save();sidebar();if(mode)list();else el.outerHTML=favButton(byId.get(v));break
+ case 'mark':if(state.fav.includes(v))state.fav=state.fav.filter(x=>x!==v);else state.fav.push(v);save();sidebar();if(mode&&page==='pool')list();else el.outerHTML=favButton(byId.get(v));break
  case 'addPage':state.cart=unique([...state.cart,...chosen.map(q=>q.id)]);save();refreshSelections();say('本页题目已加入讲义篮');break
  case 'details':details(v);break
  case 'add':selection(v);if(modal.open)close(true);break
@@ -490,7 +550,9 @@ document.addEventListener('click',async e=>{
  case 'group':state.cart.sort((a,b)=>byId.get(a).topic.localeCompare(byId.get(b).topic,'zh'));save();openCart(true);break
  case 'saveSheet':storeSheet();break
  case 'editSheet':{
- let go=()=>{for(let k of ['title','subtitle','layout','space','ruled','mono','student'])state[k]=structuredClone(record[k]);state.cart=record.ids.slice();save();refreshSelections();openCart()}
+ const valid=record.ids.filter(id=>!retired(id))
+ if(!valid.length){say('这份讲义的题目已下架，原记录保留在我的讲义。');break}
+ let go=()=>{for(let k of ['title','subtitle','layout','space','ruled','mono','student'])state[k]=structuredClone(record[k]);state.cart=valid;save();refreshSelections();openCart();if(valid.length<record.ids.length)say('已载入可用题目，原讲义仍保留。')}
  if(state.cart.length)confirmAction('载入讲义','将替换当前讲义篮，已保存的讲义不受影响。',go);else go();break}
  case 'delSheet':confirmAction('删除讲义','删除「'+record.title+'」？原题和当前讲义篮会保留。',()=>{state.sheets=state.sheets.filter(s=>s.id!==v);save();sheets()});break
  case 'tex':texFile(v);break
@@ -515,7 +577,9 @@ document.addEventListener('click',async e=>{
 })
 async function boot(){
  try{Object.assign(state,JSON.parse(localStorage.getItem(DB)||'{}'));await openDB();extra=await kv('extra')||[]}catch{dbWarn=true}
+ const archived=separateRetired(state)
  $('#sicon').innerHTML=I('Search',21);plot();initialize();collectionStart()
+ if(archived&&!dbWarn)say('已隐藏下架题目，其他题目与讲义均保留。')
  if(dbWarn)say('当前存储受限，新增内容可能无法保存')
 }
 boot().catch(e=>{$('#results').textContent='未能载入题库，请刷新页面重试。';console.error(e)})
