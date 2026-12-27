@@ -65,8 +65,8 @@ function initialize(){
   const topic=CORE.topic(q),level=CORE.group(q.school),rank=curated.indexOf(q.id)
   let priority=rank!==-1?rank:100+(!q.year?17:2026-q.year)*1e5+(q.status==='待核对'?30000:0)+(level==='985'?0:level?10000:20000)+i%10000
   if(q.kind==='book'&&rank===-1)priority=50000+i
-  if(q.id.startsWith('u-'))priority=-100000-i
-  const idx=fold([q.book,q.school,q.year,q.code,aliases[q.school],q.text,q.ref,q.subject,topic,CORE.number(q),q.tags.join(' '),q.subject==='数学分析'?'数分':q.subject==='高等代数'?'高代':'',level].join(' '))
+  if(q.id.startsWith('u-'))priority=q.status==='个人选题'?-80000+i:-100000-i
+  const idx=fold([q.book,q.section,q.school,q.year,q.code,aliases[q.school],q.text,q.ref,q.subject,topic,CORE.number(q),q.tags.join(' '),q.subject==='数学分析'?'数分':q.subject==='高等代数'?'高代':'',level].join(' '))
   return {...q,topic,level,priority,idx}
  }).sort((a,b)=>a.priority-b.priority)
  byId=new Map(bank.map(q=>[q.id,q]))
@@ -77,7 +77,7 @@ function initialize(){
 }
 function header(){
  $('#bar').innerHTML=`<div class="brand">${B('sidebar',I('Menu',22),'icon mobile','','学科目录')}<button class="logo" data-a="home"><img src="brand.svg" alt="">数研题库</button></div>
- <nav>${[['pool','题库选题'],['sheets','我的讲义'],['stats','收录概览']].map(([a,n])=>B('go',n,page===a?'active':'',a)).join('')}</nav>
+ <nav>${[['pool','题库选题'],['practice','习题集'],['sheets','我的讲义'],['stats','收录概览']].map(([a,n])=>B('go',n,page===a?'active':'',a)).join('')}</nav>
  <div class="actions">${B('import',I('Upload',17)+'<span>导入试题</span>','secondary','','导入试题')}${B('cart',I('Layers',18)+'<span>讲义篮</span><b>'+state.cart.length+'</b>','primary basket','','讲义篮，已选 '+state.cart.length+' 题')}</div>`
 }
 const shortTopic=t=>({'反常积分与含参积分':'反常与含参积分','函数列与函数项级数':'函数列与级数','重积分与曲线曲面积分':'多元积分学','线性映射与相似标准形':'线性映射与标准形','二次型与双线性型':'二次型与双线性型'}[t]||t)
@@ -94,23 +94,80 @@ function sidebar(){
  }).join('')}</div>
  <div class="sideend">${B('imported',I('FolderOpen')+'我的导入<small>'+extra.length+'</small>',extrasOnly&&page==='pool'?'active':'')}${B('backup',I('DatabaseBackup')+'备份与恢复')}</div>`
 }
+
+const catalogs=window.PRACTICE||{}
+const study={id:'pei',chapter:'',tier:'',term:'',limit:10}
+const sectionOf=q=>q.ref.match(/^§(\d+\.\d+)/)?.[1]||''
+function collectionStart(){
+ const m=location.hash.match(/^#practice(?:\/(pei|xie|fan))?$/)
+ if(m&&catalogs[m[1]||'pei']){study.id=m[1]||'pei';study.chapter=study.tier=study.term='';study.limit=10;switchPage('practice')}
+ else switchPage('pool')
+}
+function studyList(){
+ const part=bank.filter(q=>q.series===study.id)
+ const words=study.term.trim().split(/\s+/).filter(Boolean).map(fold)
+ return part.filter(q=>(!study.chapter||q.chapter===Number(study.chapter))&&(!study.tier||study.tier===q.tier)&&words.every(w=>q.idx.includes(w)))
+}
+function studyRows(){
+ const rows=studyList(),onpage=rows.slice(0,study.limit)
+ const available=rows.filter(q=>!state.cart.includes(q.id))
+ $('#studyCount').textContent=rows.length+' 题'
+ $('#studyGrid').innerHTML=onpage.length?onpage.map(card).join(''):blank('此条件下暂无练习','清除筛选','studyClear')
+ $('#studyBatch').innerHTML=rows.length>0&&rows.length<=12&&available.length?B('studyAll',I('Plus',16)+'选入剩余 '+available.length+' 题','textBtn'):B('studyClear','重置筛选','textBtn')
+ $('#studyNext').innerHTML=rows.length>onpage.length?B('studyNext','再看 '+Math.min(10,rows.length-onpage.length)+' 题 '+I('ChevronDown',16),'secondary'):''
+}
+function studyView(){
+ const s=catalogs[study.id],sets=Object.entries(catalogs)
+ if(!s){$('#page').innerHTML=blank('习题集未载入，请刷新后重试','回到题库','home');return}
+ const count=bank.filter(q=>q.series).length
+ const links=s.links.map((id,i)=>'<a target="_blank" rel="noopener noreferrer" href="https://xuanshu.hep.com.cn/front/h5Mobile/bookDetails?bookId='+id+'">'+(s.links.length===1?'出版社书目':i?'下册书目':'上册书目')+' ↗</a>').join(' ')
+ const pool=bank.filter(q=>q.series===study.id)
+ const byChap=s.chapters.map((ch,i)=>[i+1,'第 '+(i+1)+' 章 · '+ch+'（'+pool.filter(q=>q.chapter===i+1).length+'）'])
+ const cards=sets.map(([key,b],i)=>{
+  let n=bank.filter(q=>q.series===key).length
+  return '<button data-a="studyPick" data-v="'+key+'" aria-pressed="'+(key===study.id)+'" class="sbook '+key+'"><span aria-hidden="true" class="scover"><i>'+['∫','∑','λ'][i]+'</i></span><span><strong>'+H(b.author)+'</strong><small>'+b.chapters.length+' 章 · '+n+' 题</small></span></button>'
+ }).join('')
+ $('#page').innerHTML=`<div class="pagehead studyhead"><h1>习题集</h1>${extra.length?B('imported',I('FolderOpen',16)+'我的导入 · '+fmt(extra.length),'secondary'):B('import',I('Upload',16)+'导入习题','secondary')}</div>
+ <p class="studyhint">共 ${count} 道数研自编题。章节对照下列书目，编号为站内编号，讲义会注明自编来源。</p>
+ <div class="shelf">${cards}</div>
+ <div class="sdesc"><h2>《${H(s.title)}》<span>${H(s.edition)}</span></h2><div>${links}</div></div>
+ <div class="sbar">${select('schapter',[['','全部章节'],...byChap],study.chapter,'习题章节')}${select('stier',[['','全部难度'],'基础','进阶','挑战'],study.tier,'习题难度')}<label class="search">${I('Search',17)}<input type="search" id="squery" aria-label="在这本习题集中搜索" placeholder="搜考点、题干或题号" value="${H(study.term)}"></label></div>
+ <div class="sline"><span id="studyCount"></span><div id="studyBatch"></div></div><div id="studyGrid"></div><div id="studyNext"></div>`
+ studyRows()
+}
+function chooseSeries(key){
+ if(!catalogs[key])return
+ study.id=key;study.tier=study.chapter=study.term='';study.limit=10
+ switchPage('practice',false)
+}
+function practiceUrl(p){
+ const h=p==='practice'?'#practice/'+study.id:''
+ if((h||location.hash.startsWith('#practice'))&&location.hash!==h){
+  try{history.replaceState(null,'',location.pathname+location.search+h)}catch{}
+ }
+}
+window.addEventListener('hashchange',collectionStart)
+
 function switchPage(p,scroll=true){
+ practiceUrl(p)
  page=p;document.body.classList.remove('sideopen')
  header();sidebar()
  $('#pool').hidden=p!=='pool';$('#page').hidden=p==='pool'
- if(p==='pool')list();if(p==='sheets')sheets();if(p==='stats')stats()
+ if(p==='practice')studyView();if(p==='pool')list();if(p==='sheets')sheets();if(p==='stats')stats()
  if(scroll)window.scrollTo(0,0)
 }
 function filters(){
  const isBook=F.kind==='book'||F.book
+ const sections=(extrasOnly||F.book)?unique(bank.filter(q=>(!extrasOnly||q.id.startsWith('u-'))&&(!F.book||q.book===F.book)&&q.status==='个人选题').map(sectionOf).filter(Boolean)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true})):[]
  const org=isBook?select('book',[['','全部教材'],...books],F.book,'教材','org'):select('school',[['','全部院校'],...schools],F.school,'院校','org')
  $('#toolbar').innerHTML=`<div class="tools"><div class="segments">${[['','全部'],['exam','考研真题'],['book','教材习题']].map(([v,n])=>B('kind',n,F.kind===v?'active':'',v)).join('')}</div><div class="filters">${org}${!isBook?select('year',[['','全部年份'],...years],F.year,'年份'):''}${B('more',I('SlidersHorizontal',16)+'筛选','secondary '+(F.type||F.check?'filtered':''))}</div><div class="sort">${I('ArrowDownWideNarrow',17)}${select('sort',[['','默认排序'],['desc','年份从新到旧'],['asc','年份从旧到新'],['school','按来源排序'],['shuffle','随机排序']],sort,'排序')}</div></div>${[F.type,F.check,F.school,F.year,F.book].some(Boolean)?`<div class="frow">${['type','check','school','year','book'].filter(k=>F[k]).map(k=>B('clearOne',H(F[k])+I('X',13),'chip',k)).join('')}${B('clear','重置筛选','textBtn')}</div>`:''}`
+ if(sections.length)$('#toolbar').insertAdjacentHTML('beforeend','<div class="personalBrowse">'+select('localSection',[['','全部小节'],...sections.map(sec=>[sec,'§'+sec+' · '+bank.find(q=>q.status==='个人选题'&&sectionOf(q)===sec&&(!F.book||q.book===F.book))?.topic])],F.unit||'','本机习题小节')+'<span>个人选题仅保存在当前浏览器</span></div>')
 }
 function list(doFilter=true){
  const words=F.keyword.trim().split(/\s+/).filter(Boolean).map(fold)
  if(doFilter){
  const favorites=new Set(state.fav),imported=extrasOnly?new Set(extra.map(q=>q.id)):null
- matches=bank.filter(q=>(!mode||favorites.has(q.id))&&(!imported||imported.has(q.id))&&(!F.kind||F.kind===q.kind)&&(!F.sub||F.sub===q.subject)&&(!F.topic||F.topic===q.topic)&&(!F.school||F.school===q.school)&&(!F.book||F.book===q.book)&&(!F.year||F.year==q.year)&&(!F.type||(F.type==='985 / 211'?q.level:q.level===F.type))&&(!F.check||q.status===F.check)&&words.every(w=>q.idx.includes(w)))
+ matches=bank.filter(q=>(!mode||favorites.has(q.id))&&(!imported||imported.has(q.id))&&(!F.unit||sectionOf(q)===F.unit)&&(!F.kind||F.kind===q.kind)&&(!F.sub||F.sub===q.subject)&&(!F.topic||F.topic===q.topic)&&(!F.school||F.school===q.school)&&(!F.book||F.book===q.book)&&(!F.year||F.year==q.year)&&(!F.type||(F.type==='985 / 211'?q.level:q.level===F.type))&&(!F.check||q.status===F.check)&&words.every(w=>q.idx.includes(w)))
  if(sort==='asc'||sort==='desc')matches.sort((a,b)=>!a.year&&!b.year?0:!a.year?1:!b.year?-1:(a.year-b.year)*(sort==='desc'?-1:1))
  if(sort==='school')matches.sort((a,b)=>(a.school||a.book).localeCompare(b.school||b.book,'zh')||b.year-a.year||a.id.localeCompare(b.id))
  if(sort==='shuffle')for(let i=matches.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[matches[i],matches[j]]=[matches[j],matches[i]]}
@@ -129,10 +186,10 @@ function addButton(q){let added=state.cart.includes(q.id);return B('add',I(added
 function favButton(q){let favored=state.fav.includes(q.id);return B('mark',I('Bookmark',20),'icon mark'+(favored?' marked':''),q.id,favored?'取消收藏':'收藏试题')}
 function card(q){
  const exam=q.kind==='exam',name=exam?q.school:q.book
- const label=[exam?q.year+' 年':'',q.subject,CORE.number(q)].filter(Boolean).map(H).join('<i></i>')
+ const label=[exam?q.year+' 年':'',q.subject,q.section,CORE.number(q)].filter(Boolean).map(H).join('<i></i>')
  let t=q.tags.filter(s=>s.length<=12&&s!==q.topic&&s!=='回忆版'&&s!==q.subject&&!/综合题|原文/.test(s))
  const tags=unique([q.topic,...t]).slice(0,3)
- const note=q.ref.includes('回忆')?'回忆版':q.status==='待核对'?'待核对':''
+ const note=q.status==='个人选题'?'仅本机':q.ref.includes('回忆')?'回忆版':q.status==='待核对'?'待核对':''
  return `<article class="card" id="q-${H(q.id)}"><div class="topline">${B('details',`<span class="orig ${exam?'':'book'}">${I(exam?'Landmark':'BookOpen',17)}${H(name)}</span>${q.level?`<span class="badge">${q.level}</span>`:''}<span class="src">${label}</span>${note?`<span class="status">${note}</span>`:''}`,'source',q.id,'查看详情与出处')}${favButton(q)}</div>
  <div class="problem" data-a="details" data-v="${H(q.id)}">${math(q.text)}</div>
  <div class="bottom"><div class="tags">${tags.map((s,i)=>B('tag',H(s),'tag '+(i===0?'topic':''),s)).join('')}</div>${addButton(q)}</div></article>`
@@ -141,11 +198,11 @@ function card(q){
 
 const arr=()=>state.cart.map(id=>byId.get(id)).filter(Boolean),baseTitle='数学专业考研专题讲义'
 const layout=id=>state.layout[id]||{},nmm=id=>Math.max(0,Math.min(180,Number(layout(id).mm??state.space)||0))
-function refreshSelections(){header();sidebar();if(page==='pool')list(false);else if(page==='sheets')sheets()}
+function refreshSelections(){header();sidebar();if(page==='practice')studyRows();else if(page==='pool')list(false);else if(page==='sheets')sheets()}
 function selection(id){let i=state.cart.indexOf(id);if(i>=0){state.cart.splice(i,1);delete state.layout[id]}else state.cart.push(id);save();refreshSelections()}
 function details(id){
  const q=byId.get(id);dlg('试题详情',`<h3 class="sourceFull">${H(CORE.source(q,false))}</h3><div class="problem">${math(q.text)}</div>
- <div class="reference"><p><b>原始出处</b>${H(q.ref)}</p><p><b>整理状态</b>${H(q.status)}${q.status==='已核对'?'（与题库来源核对）':''}</p>
+ <div class="reference"><p><b>${q.series?'对应章节':'原始出处'}</b>${H(q.ref)}</p><p><b>整理状态</b>${H(q.status)}${q.status==='已核对'?'（与题库来源核对）':''}</p>
  <p><b>知识点</b>${unique([q.topic,...q.tags]).map(H).join('、')}</p></div>
  <details><summary>题干 LaTeX 源码</summary><pre>${H(q.text)}</pre></details>`,
  B('edit',I('PencilLine',16)+'编辑副本','textBtn',id)+B('copyQ',I('Copy',16)+'复制题干','secondary',id)+addButton(q),'detail')
@@ -185,15 +242,18 @@ function confirmAction(title,info,act,back=null){
  dlg(title,`<div class="confirm">${H(info)}</div>`,B('close','取消','secondary')+B('yes','确定','primary'),'small',back);$('#modal [data-a="yes"]').onclick=()=>{close(true);act()}
 }
 function stats(){
+ const references=books.filter(name=>bank.some(q=>q.book===name&&!q.series))
  const qs=bank.filter(q=>q.kind==='exam'),uni=schools.filter(s=>!s.includes('统考')),target=qs.filter(q=>q.level)
  const counts={};for(let q of qs){counts[q.school]??={};counts[q.school][q.year]=(counts[q.school][q.year]||0)+1}
  const list=schools.slice().sort((a,b)=>(Number(!!CORE.group(b))-Number(!!CORE.group(a)))||Object.keys(counts[b]).length-Object.keys(counts[a]).length||a.localeCompare(b,'zh'))
  $('#page').innerHTML=`<div class="pagehead"><h1>收录概览</h1>${B('import',I('Upload')+'导入试题','secondary')}</div>
- <div class="summary">${[['考研真题',qs.length],['985 / 211 真题',target.length],['院校',uni.length],['教材及辅导书',books.length]].map(([n,v])=>`<div><span>${n}</span><strong>${fmt(v)}</strong></div>`).join('')}</div>
+ <div class="summary">${[['考研真题',qs.length],['985 / 211 真题',target.length],['院校',uni.length],['教材及辅导书',references.length]].map(([n,v])=>`<div><span>${n}</span><strong>${fmt(v)}</strong></div>`).join('')}</div>
  <h2>院校与年份</h2><p class="subtext">数字为已收录题数，点击可查看。横线表示暂无题目。2017–2023 年为选录，2024–2026 年主要来自数分、高代真题汇编。各年均不保证整卷齐全。</p>
  <div class="tablewrap"><table><thead><tr><th>院校 / 联考</th>${years.map(y=>`<th>${y}</th>`).join('')}</tr></thead><tbody>${list.map((s,i)=>`<tr><th>${B('school',H(s),'textBtn',s)} ${CORE.group(s)?`<small>${CORE.group(s)}</small>`:''}</th>${years.map(y=>`<td>${counts[s][y]?B('lookup',counts[s][y],'textBtn',y+'|'+s):'–'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+ <h2>习题集 · 数研自编</h2><p class="subtext">题目按下列书目的章节编写，题号仅用于站内定位。点击书名可按章、按难度选题。</p>
+ <div class="booklist">${Object.entries(catalogs).map(([k,b])=>B('studyPick',I('BookOpenText')+H(b.author+'《'+b.title+'》')+'<span>'+bank.filter(q=>q.series===k).length+' 题</span>'+I('ChevronRight',16),'',k)).join('')}</div>
  <h2>教材与辅导书</h2><p class="subtext">仅收录有题号、出处及可编辑题干的选题。已核对指资料来源核对，回忆版与版本存疑项在题目出处标明。</p>
- <div class="booklist">${books.map(n=>B('book',I('BookOpen')+H(n)+'<span>'+fmt(bank.filter(q=>q.book===n).length)+' 题</span>'+I('ChevronRight',16),'',n)).join('')}</div>
+ <div class="booklist">${references.map(n=>B('book',I('BookOpen')+H(n)+'<span>'+fmt(bank.filter(q=>q.book===n).length)+' 题</span>'+I('ChevronRight',16),'',n)).join('')}</div>
  <p class="subtext">院校标签按教育部公布的 <a href="https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html" target="_blank" rel="noopener noreferrer">985 工程</a> 和 <a href="https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html" target="_blank" rel="noopener noreferrer">211 工程</a> 名单划分，重合院校只显示 985。扩展题目按来源标签归类。</p>`
 }
 function download(name,txt,mime='text/plain'){
@@ -267,7 +327,7 @@ function newRow(q){
  if(p.math){if(CORE.unsafe(p.s))throw Error('不支持的公式指令');try{katex.renderToString(p.s,{...CORE.options,displayMode:p.block})}catch{throw Error('请检查公式 '+p.s.slice(0,50))}}
  else if(/\\[\[\]()]|\$/.test(p.s))throw Error('公式分隔符不配对')
  }
- r.topic=CORE.topic(r);r.id='u-'+uid();r.status='待核对';return r
+ r.topic=CORE.topic(r);r.id='u-'+uid();r.status=q.status==='个人选题'?'个人选题':'待核对';return r
 }
 function importPane(){
  const example={kind:'exam',school:'示例大学',year:2026,subject:'数学分析',num:'1',ref:'原卷第 1 页',text:'求极限 $\\lim_{n\\to\\infty}1/n$。',tags:['数列极限']}
@@ -344,7 +404,7 @@ async function restore(file){
  confirmAction('恢复备份','将替换当前浏览器的导入题、收藏及讲义。请先保存当前备份。',async()=>{await kv('extra',rows);extra=rows;state=v;save();initialize();reset();switchPage('pool');say('备份已恢复')})
 }
 function more(){
- dlg('更多筛选',`<div class="grid2">${field('院校范围',select('mType',[['','全部院校'],'985 / 211','985',['211','211（不含 985）']],F.type,'院校范围'))}${field('整理状态',select('mCheck',[['','全部状态'],'已核对','已整理','待核对'],F.check,'整理状态'))}</div>
+ dlg('更多筛选',`<div class="grid2">${field('院校范围',select('mType',[['','全部院校'],'985 / 211','985',['211','211（不含 985）']],F.type,'院校范围'))}${field('整理状态',select('mCheck',[['','全部状态'],'已核对','已整理','待核对','自编配套','个人选题'],F.check,'整理状态'))}</div>
  ${field('学科',select('mSub',[['','全部学科'],...groups],F.sub,'筛选学科'))}<p class="subtext">已核对表示题干与来源记录核对过。回忆版和存疑题请结合出处复核。</p>`,B('clear','重置筛选','textBtn')+B('apply','应用筛选','primary'),'small')
 }
 function updatePrefs(e){
@@ -367,14 +427,16 @@ modal.ondragover=e=>{if(dragId&&e.target.closest('.picked')){e.preventDefault();
 modal.ondragleave=e=>e.target.closest('.picked')?.classList.remove('over')
 modal.ondrop=e=>{if(!dragId)return;e.preventDefault();move(dragId,state.cart.indexOf(e.target.closest('.picked')?.dataset.id));dragId=null}
 modal.ondragend=()=>{dragId=null;modal.querySelectorAll('.over').forEach(el=>el.classList.remove('over'))}
-document.addEventListener('input',e=>{if(e.target.id==='query'){F.keyword=e.target.value;pos=1;list()}else if(e.target.matches('input:not([type="file"])'))updatePrefs(e)})
+document.addEventListener('input',e=>{if(e.target.id==='squery'){study.term=e.target.value;study.limit=10;studyRows()}else if(e.target.id==='query'){F.keyword=e.target.value;pos=1;list()}else if(e.target.matches('input:not([type="file"])'))updatePrefs(e)})
 document.addEventListener('change',async e=>{
  const t=e.target,{id,value,files}=t
  try{
- if(id==='files'&&files.length){await filesIn(files);t.value=''}
+ if(id==='schapter'||id==='stier'){study[id==='schapter'?'chapter':'tier']=value;study.limit=10;studyRows()}
+ else if(id==='localSection'){F.unit=value;pos=1;list()}
+ else if(id==='files'&&files.length){await filesIn(files);t.value=''}
  else if(id==='restoreFile'&&files.length)await restore(files[0])
  else if(['school','year','book','sort'].includes(id)){
- if(id==='sort')sort=value;else F[id]=value;pos=1;list()
+ if(id==='sort')sort=value;else{F[id]=value;F.unit=''}pos=1;list()
  }else if(t.tagName==='SELECT')updatePrefs(e)
  else if(t.dataset.mm)t.value=nmm(t.dataset.mm)/10
  }catch(err){say(err.message)}
@@ -382,7 +444,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('keydown',e=>{
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='p'&&modal.open&&modal.classList.contains('drawer')&&state.cart.length){e.preventDefault();preview('');return}
  if(e.key==='Escape')document.body.classList.remove('sideopen')
- if(e.key==='/'&&!modal.open&&!e.metaKey&&!e.ctrlKey&&e.target.tagName!=='INPUT'){e.preventDefault();if(page!=='pool')switchPage('pool');$('#query').focus()}
+ if(e.key==='/'&&!modal.open&&!e.metaKey&&!e.ctrlKey&&e.target.tagName!=='INPUT'){e.preventDefault();if(page==='practice')$('#squery').focus();else{if(page!=='pool')switchPage('pool');$('#query').focus()}}
 })
 document.addEventListener('click',async e=>{
  const el=e.target.closest('[data-a]');if(!el||el.disabled)return
@@ -393,21 +455,29 @@ document.addEventListener('click',async e=>{
  case 'close':close();break
  case 'sidebar':document.body.classList.toggle('sideopen');break
  case 'go':switchPage(v);break
+ case 'studyPick':chooseSeries(v);window.scrollTo(0,0);break
+ case 'studyNext':study.limit+=10;studyRows();break
+ case 'studyClear':chooseSeries(study.id);break
+ case 'studyAll':{
+  const fresh=studyList().filter(q=>!state.cart.includes(q.id))
+  if(fresh.length&&fresh.length<=12){state.cart.push(...fresh.map(q=>q.id));save();refreshSelections();say('已加入 '+fresh.length+' 道题')}
+  break}
  case 'goPick':close(true);if(page!=='pool')switchPage('pool');break
  case 'home':case 'fav':case 'imported':reset();mode=a==='fav'?'fav':'';extrasOnly=a==='imported';switchPage('pool');break
  case 'fold':openGroups=openGroups.size?new Set():new Set(groups);sidebar();break
  case 'branch':openGroups.has(v)?openGroups.delete(v):openGroups.add(v);sidebar();break
- case 'sub':F.sub=v;F.topic='';openGroups.add(v);mode='';extrasOnly=false;pos=1;switchPage('pool');break
+ case 'sub':if(extrasOnly||page==='practice')reset();F.unit='';F.sub=v;F.topic='';openGroups.add(v);mode='';extrasOnly=false;pos=1;switchPage('pool');break
  case 'tag':case 'topic':{
+  if(page==='practice'||(a==='topic'&&extrasOnly))reset();F.unit='';
   let sub=groups.find(s=>CORE.curriculum[s].some(([n])=>n===v))
   if(sub){F.sub=sub;F.topic=v;openGroups.add(sub);mode='';extrasOnly=false}
   else F.keyword=$('#query').value=v
   pos=1;switchPage('pool');break}
- case 'kind':F.kind=v;F.school=F.book=F.year=F.type='';pos=1;list();break
+ case 'kind':F.kind=v;F.unit='';F.school=F.book=F.year=F.type='';pos=1;list();break
  case 'more':more();break
- case 'clearOne':F[v]='';pos=1;list();break
+ case 'clearOne':F[v]='';F.unit='';pos=1;list();break
  case 'clear':close(true);F=defaults();$('#query').value='';sort='';pos=1;switchPage('pool');break
- case 'apply':F.check=$('#mCheck').value;F.type=$('#mType').value;if(F.type){F.kind='exam';F.book=''}if(F.sub!==$('#mSub').value){F.sub=$('#mSub').value;F.topic='';if(F.sub)openGroups.add(F.sub)}close();pos=1;switchPage('pool');break
+ case 'apply':F.unit='';F.check=$('#mCheck').value;F.type=$('#mType').value;if(F.type){F.kind='exam';F.book=''}if(F.sub!==$('#mSub').value){F.sub=$('#mSub').value;F.topic='';if(F.sub)openGroups.add(F.sub)}close();pos=1;switchPage('pool');break
  case 'p':pos=Number(v);list(false);window.scrollTo(0,0);break
  case 'mark':if(state.fav.includes(v))state.fav=state.fav.filter(x=>x!==v);else state.fav.push(v);save();sidebar();if(mode)list();else el.outerHTML=favButton(byId.get(v));break
  case 'addPage':state.cart=unique([...state.cart,...chosen.map(q=>q.id)]);save();refreshSelections();say('本页题目已加入讲义篮');break
@@ -445,7 +515,7 @@ document.addEventListener('click',async e=>{
 })
 async function boot(){
  try{Object.assign(state,JSON.parse(localStorage.getItem(DB)||'{}'));await openDB();extra=await kv('extra')||[]}catch{dbWarn=true}
- $('#sicon').innerHTML=I('Search',21);plot();initialize();switchPage('pool')
+ $('#sicon').innerHTML=I('Search',21);plot();initialize();collectionStart()
  if(dbWarn)say('当前存储受限，新增内容可能无法保存')
 }
 boot().catch(e=>{$('#results').textContent='未能载入题库，请刷新页面重试。';console.error(e)})
